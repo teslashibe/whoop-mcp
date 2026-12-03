@@ -42,10 +42,13 @@
   "scripts": {},
   "_scripts_note": "All workflows are `whoop-mcp <command>` (build, dev, dev:http, start, test, typecheck, auth, cloud, local, deploy, logs, ping, …). The only npm steps are `npm install` and, for the one-time build before the CLI is linked, `npx tsc`. See README → Get Started.",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "zod": "^4.4.3"
+  },
+  "overrides": {
+    "body-parser": "^2.4.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

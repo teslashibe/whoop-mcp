@@ -5,7 +5,9 @@
 # auth gate. See README → "Remote hosting" for the full deploy walkthrough.
 
 # ─── build stage ───────────────────────────────────────────────────────────
-FROM node:24-alpine AS builder
+# Both stages use the same Node 24.23.0 / Alpine 3.24 base, pinned by its
+# index digest so a rebuild of a commit gets the same base.
+FROM docker.io/library/node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS builder
 WORKDIR /app
 
 # Copy manifests first so the npm install layer caches when only source changes.
@@ -20,8 +22,35 @@ COPY src ./src
 RUN npx tsc && npm prune --omit=dev
 
 # ─── runtime stage ─────────────────────────────────────────────────────────
-FROM node:24-alpine AS runtime
+FROM docker.io/library/node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS runtime
 WORKDIR /app
+
+# Upgrade the base's Alpine packages in place, with version floors, and drop
+# the package managers the runtime never runs (teslashibe/k8s-control#2808).
+# - The floors are the fixed releases of the HIGH CVEs the scan found
+#   (k8s-control #2314-#2317: libssl3/libcrypto3, musl-utils, zlib), raised to
+#   OpenSSL 3.5.10-r0, since the release helper's scan refused 3.5.9 on
+#   2026-12-02. apk refuses the build if a floor can't be met.
+# - PACKAGES_AS_OF makes this layer run again instead of coming from the build
+#   cache. Raise the date, and add a floor, to pick up a newer Alpine fix.
+# - npm, npx, corepack and yarn are build tools. The runtime runs only node, so
+#   their bundled packages (brace-expansion, k8s-control #2323, and npm's tar 7)
+#   don't ship. npm ci and tsc run in the build stage above.
+ARG PACKAGES_AS_OF=2026-12-03
+RUN set -eux; \
+    echo "packages as of $PACKAGES_AS_OF"; \
+    apk upgrade --no-cache; \
+    apk add --no-cache \
+        'libssl3>=3.5.10-r0' \
+        'libcrypto3>=3.5.10-r0' \
+        'musl>=1.2.5-r24' \
+        'musl-utils>=1.2.5-r24' \
+        'zlib>=1.3.2-r1'; \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+        /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*; \
+    for c in npm npx corepack yarn yarnpkg; do ! command -v "$c" || exit 1; done; \
+    test "$(node --version)" = v24.23.0
 
 # Run as a non-root user. node:alpine ships with a `node` user (uid 1000).
 USER node
