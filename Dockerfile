@@ -30,22 +30,33 @@ WORKDIR /app
 # - The floors are the fixed releases of the HIGH CVEs the scan found
 #   (k8s-control #2314-#2317: libssl3/libcrypto3, musl-utils, zlib), raised to
 #   OpenSSL 3.5.10-r0, since the release helper's scan refused 3.5.9 on
-#   2026-12-02. apk refuses the build if a floor can't be met.
+#   2026-12-02.
+# - busybox, busybox-binsh and ssl_client have a 1.37.0-r35 floor: the nightly
+#   scan found ssl_client 1.37.0-r32 in this image, with CVE-2026-124747 (fixed
+#   in 1.37.0-r35) and CVE-2026-38754 (fixed in 1.37.0-r33)
+#   (k8s-control #4725, #4726).
+# - apk add takes each floor, and the loop after it then checks each one. This
+#   base has apk-tools 3, so the check is one `apk info -e 'name>=floor'` per
+#   floor that must print the name, as in k8s-control #4613 and #4639.
+#   `apk version -c` refuses a malformed floor, which `apk info -e` would skip
+#   or match. A missing package or a version below its floor fails the build.
 # - PACKAGES_AS_OF makes this layer run again instead of coming from the build
 #   cache. Raise the date, and add a floor, to pick up a newer Alpine fix.
 # - npm, npx, corepack and yarn are build tools. The runtime runs only node, so
 #   their bundled packages (brace-expansion, k8s-control #2323, and npm's tar 7)
 #   don't ship. npm ci and tsc run in the build stage above.
-ARG PACKAGES_AS_OF=2026-12-03
+ARG PACKAGES_AS_OF=2026-12-26
 RUN set -eux; \
     echo "packages as of $PACKAGES_AS_OF"; \
+    floors='libssl3>=3.5.10-r0 libcrypto3>=3.5.10-r0 musl>=1.2.5-r24 musl-utils>=1.2.5-r24 zlib>=1.3.2-r1 busybox>=1.37.0-r35 busybox-binsh>=1.37.0-r35 ssl_client>=1.37.0-r35'; \
     apk upgrade --no-cache; \
-    apk add --no-cache \
-        'libssl3>=3.5.10-r0' \
-        'libcrypto3>=3.5.10-r0' \
-        'musl>=1.2.5-r24' \
-        'musl-utils>=1.2.5-r24' \
-        'zlib>=1.3.2-r1'; \
+    apk add --no-cache $floors; \
+    for p in $floors; do \
+      n=${p%%>=*}; f=${p#*>=}; \
+      apk list --installed "$n"; \
+      apk version -c "$f" >/dev/null && [ "$(apk info -e "$n>=$f")" = "$n" ] \
+        || { echo "$n is below $f, missing, or the floor is malformed" >&2; exit 1; }; \
+    done; \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
         /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
         /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*; \
